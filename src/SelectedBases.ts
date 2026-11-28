@@ -68,7 +68,11 @@ export class SelectedBases<B extends Nucleobase> {
   }
 
   [Symbol.iterator]() {
-    return [...this.target.bases].filter(b => this.include(b)).values();
+    return this.toArray().values();
+  }
+
+  toArray(): B[] {
+    return [...this.target.bases].filter(b => this.include(b));
   }
 
   /**

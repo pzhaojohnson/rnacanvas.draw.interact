@@ -105,6 +105,34 @@ describe('SelectedBases class', () => {
     [4, 8].forEach(i => expect([...selectedBases].includes(bases[i])).toBeTruthy());
   });
 
+  test('`toArray()`', () => {
+    let targetDrawing = new DrawingMock();
+
+    let bases = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(() => new NucleobaseMock());
+    targetDrawing.bases = bases;
+
+    let selectedSVGElements = new LiveSetMock();
+    let selectedBases = new SelectedBases(targetDrawing, selectedSVGElements);
+
+    // no bases selected
+    expect(Array.isArray(selectedBases.toArray())).toBe(true);
+    expect(selectedBases.toArray()).toStrictEqual([]);
+
+    // add some tspans to bases
+    [4, 8].forEach(i => bases[i].domNode.append(...[1, 2, 3].map(() => document.createElementNS('http://www.w3.org/2000/svg', 'tspan'))));
+
+    selectedSVGElements.addAll([bases[6].domNode, bases[2].domNode, new SVGElementMock(), bases[3].domNode, new SVGElementMock()]);
+
+    // select some tspans within bases
+    selectedSVGElements.addAll([4, 8].map(i => bases[i].domNode.childNodes[1]));
+
+    // only selected bases (including those selected through tspans), in the order of the target drawing
+    expect(selectedBases.toArray()).toStrictEqual([bases[2], bases[3], bases[4], bases[6], bases[8]]);
+
+    // unselected bases are not included
+    [0, 1, 5, 7].forEach(i => expect(selectedBases.toArray().includes(bases[i])).toBe(false));
+  });
+
   test('include method', () => {
     let targetDrawing = new DrawingMock();
 
