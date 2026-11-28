@@ -1,8 +1,10 @@
 import type { Nucleobase as Nucleobase_ } from '@rnacanvas/layout';
 
-import { shift } from '@rnacanvas/layout';
+import { shift } from '@rnacanvas/draw.svg';
 
 import { CoordinateSystem } from '@rnacanvas/draw.svg';
+
+import { isSVGGraphicsElement } from '@rnacanvas/draw.svg';
 
 import { distance } from '@rnacanvas/math';
 
@@ -12,106 +14,242 @@ export class DraggingTool {
   /**
    * The most recent mouse down event.
    */
-  private lastMouseDown: MouseEvent | undefined;
+  #mouseDown?: MouseEvent;
 
   /**
-   * To be set to true when the mouse is down.
+   * The most recent mouse move event.
    */
-  private mouseIsDown = false;
+  #mouseMove?: MouseEvent;
 
   /**
-   * To be set to true immediately after a mouse move event that initiates dragging of the selected elements.
+   * Keeps track of whether the mouse is down.
+   */
+  #mouseIsDown = false;
+
+  /**
+   * Set to `true` immediately after a mouse move event that initiates dragging of the selected elements.
    *
-   * To be set to false after the next mouse up event.
+   * Set to `false` immediately after the conclusion of a drag action (e.g., after a mouse up event).
    */
-  private dragged = false;
+  #dragged = false;
+
+  /**
+   * The vector to drag elements by.
+   *
+   * (To be updated each mouse move event.)
+   */
+  #dragVector = {
+    x: 0,
+    y: 0,
+  };
+
+  /**
+   * Mappings from SVG element DOM nodes to selected drawing elements.
+   *
+   * (To be updated each drag action.)
+   */
+  #selectedBases?: Map<SVGGraphicsElement, Nucleobase>;
+  #selectedOutlines?: Map<SVGGraphicsElement, Outline>;
+  #selectedNumberings?: Map<SVGGraphicsElement, Numbering>;
+  #selectedNumberingLines?: Map<SVGGraphicsElement, NumberingLine>;
+  #selectedPrimaryBonds?: Map<SVGGraphicsElement, StraightBond>;
+  #selectedSecondaryBonds?: Map<SVGGraphicsElement, StraightBond>;
+  #selectedTertiaryBonds?: Map<SVGGraphicsElement, TertiaryBond>;
+  #selectedStrungElements?: Map<SVGGraphicsElement, StrungElement>;
 
   /**
    * The index of the defining point to drag for tertiary bonds.
    *
-   * (Drag the first control point by default, or the end point.)
+   * (Drag the first control point by default.)
    */
   #tertiaryBondsDragIndex = 1;
 
   constructor(targetApp: App) {
     this.#targetApp = targetApp;
 
-    window.addEventListener('mousedown', event => this.handleMouseDown(event));
+    window.addEventListener('mousedown', event => this.#handleMouseDown(event));
 
-    window.addEventListener('mousemove', event => this.handleMouseMove(event));
+    window.addEventListener('mousemove', event => this.#handleMouseMove(event));
 
-    window.addEventListener('mouseup', event => this.handleMouseUp(event));
+    window.addEventListener('mouseup', event => this.#handleMouseUp(event));
   }
 
-  private handleMouseDown(event: MouseEvent): void {
-    this.lastMouseDown = event;
+  #handleMouseDown(event: MouseEvent): void {
+    this.#mouseDown = event;
 
-    this.mouseIsDown = true;
+    this.#mouseIsDown = true;
 
-    this.dragged = false;
+    this.#dragged = false;
+
+    this.#selectedBases = new Map(this.#targetApp.selectedBases.toArray().map(b => [b.domNode, b]));
+    this.#selectedOutlines = new Map(this.#targetApp.selectedOutlines.toArray().map(o => [o.domNode, o]));
+    this.#selectedNumberings = new Map(this.#targetApp.selectedNumberings.toArray().map(n => [n.domNode, n]));
+    this.#selectedNumberingLines = new Map(this.#targetApp.selectedNumberingLines.toArray().map(nl => [nl.domNode, nl]));
+    this.#selectedPrimaryBonds = new Map(this.#targetApp.selectedPrimaryBonds.toArray().map(pb => [pb.domNode, pb]));
+    this.#selectedSecondaryBonds = new Map(this.#targetApp.selectedSecondaryBonds.toArray().map(sb => [sb.domNode, sb]));
+    this.#selectedTertiaryBonds = new Map(this.#targetApp.selectedTertiaryBonds.toArray().map(tb => [tb.domNode, tb]));
+    this.#selectedStrungElements = new Map(this.#targetApp.selectedStrungElements.toArray().map(se => [se.domNode, se]));
   }
 
-  private handleMouseMove(event: MouseEvent): void {
-    if (!this.mouseIsDown) {
-      return;
-    } else if (!this.lastMouseDown) {
-      return;
-    }
+  #handleMouseMove(event: MouseEvent): void {
+    this.#mouseMove = event;
 
-    // elements aren't supposed to be dragged when the `Shift` key is held down
-    if (this.lastMouseDown.shiftKey) {
+    if (!this.#mouseIsDown) {
       return;
     }
 
-    if (!(this.lastMouseDown.target instanceof SVGGraphicsElement)) {
+    if (!this.#mouseDown) {
+      console.error("The most recent mouse down event wasn't registered.");
       return;
     }
 
-    let selectedSVGElements = this.#targetApp.selectedSVGElements;
-
-    let selectedElementHighlightings = this.#targetApp.selectedElementHighlightings;
-
-    // the last mouse down event must have been on a selected element (or a selected element highlighting) for dragging to occur
-    if (!selectedSVGElements.include(this.lastMouseDown.target) && !selectedElementHighlightings.domNode.contains(this.lastMouseDown.target)) {
+    // don't drag elements when the `Shift` key is being held
+    if (this.#mouseDown.shiftKey) {
       return;
     }
 
-    let dragX = event.movementX / this.#targetApp.drawing.horizontalClientScaling;
-    let dragY = event.movementY / this.#targetApp.drawing.verticalClientScaling;
+    if (!isSVGGraphicsElement(this.#mouseDown.target)) {
+      return;
+    }
 
-    !this.dragged ? this.#targetApp.beforeDragging() : {};
+    // either the user must have clicked on a selected element or the highlighting of a selected element
+    if (
+      !this.#targetApp.selectedSVGElements.has(this.#mouseDown.target)
+      && !this.#targetApp.selectedElementHighlightings.domNode.contains(this.#mouseDown.target)
+    ) {
+      return;
+    }
 
-    let selectedBases = [...this.#targetApp.selectedBases];
+    this.#dragVector = {
+      x: event.movementX / this.#targetApp.drawing.horizontalClientScaling,
+      y: event.movementY / this.#targetApp.drawing.verticalClientScaling,
+    };
 
-    let selectedBasesSet = new Set(selectedBases);
+    !this.#dragged ? this.#targetApp.beforeDragging() : {};
 
-    shift(selectedBases, { x: dragX, y: dragY });
-
-    // don't shift any outlines whose bases were already shifted (since outlines follow their owner bases)
-    [...this.#targetApp.selectedOutlines]
-      .filter(o => !selectedBasesSet.has(o.owner))
-      .forEach(o => shift([o.owner], { x: dragX, y: dragY }));
-
-    // don't shift any numberings whose bases were already shifted (since numberings follow their owner bases)
-    [...this.#targetApp.selectedNumberings]
-      .filter(n => !selectedBasesSet.has(n.owner))
-      .forEach(n => {
-        // just shift the numbering here (not the owner base)
-        n.displacement.x += dragX;
-        n.displacement.y += dragY;
+    // direct dragging of tertiary bonds and strung elements take precedence
+    if (this.#selectedTertiaryBonds?.has(this.#mouseDown.target)) {
+      this.#handleTertiaryBondDirect(this.#mouseDown.target);
+    } else if (this.#selectedStrungElements?.has(this.#mouseDown.target)) {
+      this.#handleStrungElementDirect(this.#mouseDown.target);
+    } else {
+      [...this.#targetApp.selectedSVGElements].forEach(ele => {
+        if (this.#selectedBases?.has(ele)) {
+          this.#handleBase(ele);
+        } else if (this.#selectedOutlines?.has(ele)) {
+          this.#handleOutline(ele);
+        } else if (this.#selectedNumberings?.has(ele)) {
+          this.#handleNumbering(ele);
+        } else if (this.#selectedNumberingLines?.has(ele)) {
+          this.#handleNumberingLine(ele);
+        } else if (this.#selectedPrimaryBonds?.has(ele)) {
+          this.#handleBond(ele, 'primary');
+        } else if (this.#selectedSecondaryBonds?.has(ele)) {
+          this.#handleBond(ele, 'secondary');
+        } else if (this.#selectedTertiaryBonds?.has(ele)) {
+          this.#handleBond(ele, 'tertiary');
+        } else if (this.#selectedStrungElements?.has(ele)) {
+          // don't drag strung elements unless directly clicked on
+        } else {
+          this.#handleFloating(ele);
+        }
       });
+    }
 
-    this.#dragTertiaryBonds(event);
-
-    this.#dragStrungElement(event);
-
-    this.dragged = true;
+    this.#dragged = true;
   }
 
-  #dragTertiaryBonds(mouseMove: MouseEvent) {
-    if (!this.lastMouseDown) {
+  #handleBase(domNode: SVGGraphicsElement) {
+    shift(domNode, this.#dragVector);
+  }
+
+  #handleOutline(domNode: SVGGraphicsElement) {
+    let outline = this.#selectedOutlines?.get(domNode);
+
+    if (!outline) {
+      console.error(`Unable to find the outline corresponding to DOM node ${domNode}.`);
       return;
-    } else if (!(this.lastMouseDown.target instanceof SVGGraphicsElement)) {
+    }
+
+    // let the outline be dragged with its owner base (if its owner base is already being dragged)
+    if (this.#selectedBases?.has(outline.owner.domNode)) {
+      return;
+    }
+
+    shift(outline.owner.domNode, this.#dragVector);
+  }
+
+  #handleNumbering(domNode: SVGGraphicsElement) {
+    let numbering = this.#selectedNumberings?.get(domNode);
+
+    if (!numbering) {
+      console.error(`Unable to find the numbering corresponding to DOM node ${domNode}.`);
+      return;
+    }
+
+    // let the numbering be dragged with its owner base (if its owner base is already being dragged)
+    if (this.#selectedBases?.has(numbering.owner.domNode)) {
+      return;
+    }
+
+    numbering.displacement.x += this.#dragVector.x;
+    numbering.displacement.y += this.#dragVector.y;
+  }
+
+  #handleNumberingLine(domNode: SVGGraphicsElement) {
+    let numberingLine = this.#selectedNumberingLines?.get(domNode);
+
+    if (!numberingLine) {
+      console.error(`Unable to find the numbering line corresponding to DOM node ${domNode}.`);
+      return;
+    }
+
+    // let the numbering line be dragged with its owner numbering or connected base if either of them are already being dragged
+    if (
+      this.#selectedNumberings?.has(numberingLine.owner.domNode)
+      || this.#selectedBases?.has(numberingLine.owner.owner.domNode)
+    ) {
+      return;
+    }
+
+    // dragging the connected base effectively drags the numbering line and owner numbering as well
+    shift(numberingLine.owner.owner.domNode, this.#dragVector);
+  }
+
+  #handleBond(domNode: SVGGraphicsElement, type: 'primary' | 'secondary' | 'tertiary') {
+    let selectedBonds = (
+      type == 'primary' ? this.#selectedPrimaryBonds
+      : type == 'secondary' ? this.#selectedSecondaryBonds
+      : this.#selectedTertiaryBonds
+    );
+
+    let bond = selectedBonds?.get(domNode);
+
+    if (!bond) {
+      console.error(`Unable to find the ${type} bond corresponding to DOM node ${domNode}.`);
+      return;
+    }
+
+    // let the bond be dragged with its owner bases if either of them are already being dragged
+    if (this.#selectedBases?.has(bond.base1.domNode) || this.#selectedBases?.has(bond.base2.domNode)) {
+      return;
+    }
+
+    // dragging its owner bases effectively drags the bond
+    shift(bond.base1.domNode, this.#dragVector);
+    shift(bond.base2.domNode, this.#dragVector);
+  }
+
+  #handleTertiaryBondDirect(domNode: SVGGraphicsElement) {
+    let tertiaryBond = this.#selectedTertiaryBonds?.get(domNode);
+
+    if (!tertiaryBond) {
+      console.error(`Unable to find the tertiary bond corresponding to DOM node ${domNode}.`);
+      return;
+    }
+
+    if (!this.#mouseMove) {
+      console.error("The most recent mouse move event wasn't registered.");
       return;
     }
 
@@ -119,81 +257,67 @@ export class DraggingTool {
 
     // the point in the drawing that dragging is happening from
     let dragPoint = {
-      x: coordinateSystem.fromClientX(mouseMove.clientX),
-      y: coordinateSystem.fromClientY(mouseMove.clientY),
-    };
-
-    let dragVector = {
-      x: mouseMove.movementX / this.#targetApp.drawing.horizontalClientScaling,
-      y: mouseMove.movementY / this.#targetApp.drawing.verticalClientScaling,
+      x: coordinateSystem.fromClientX(this.#mouseMove.clientX),
+      y: coordinateSystem.fromClientY(this.#mouseMove.clientY),
     };
 
     let selectedSVGElements = this.#targetApp.selectedSVGElements;
 
-    let selectedTertiaryBonds = [...this.#targetApp.selectedTertiaryBonds];
-
-    // only drag a tertiary bond if it was directly clicked on
-    let draggedTertiaryBond = selectedTertiaryBonds.find(tb => tb.domNode === this.lastMouseDown?.target);
-
-    // no tertiary bond is being dragged
-    if (!draggedTertiaryBond) {
-      return;
-    }
-
     // don't change which defining point is being dragged mid-dragging
-    if (!this.dragged) {
-      let length = draggedTertiaryBond.closestPoint(dragPoint).length;
+    if (!this.#dragged) {
+      let length = tertiaryBond.closestPoint(dragPoint).length;
 
-      let ps = draggedTertiaryBond.definingPoints.toArray();
+      let ps = tertiaryBond.definingPoints.toArray();
 
-      let anchored = ps.map(p => draggedTertiaryBond.closestPoint(p));
+      let anchored = ps.map(p => tertiaryBond.closestPoint(p));
 
       // sort by length distance
       let sorted = [...anchored].sort((p1, p2) => distance(p1.length, length) - distance(p2.length, length));
 
       this.#tertiaryBondsDragIndex = anchored.indexOf(sorted[0]);
 
-      // just in case couldn't find the closest defining point (shouldn't happen)
+      // just in case couldn't find the closest defining point (this is never expected to happen)
       this.#tertiaryBondsDragIndex = this.#tertiaryBondsDragIndex ?? 1;
     }
 
-    draggedTertiaryBond.drag(dragVector.x, dragVector.y, {
-      dragGroup: { has: ele => selectedSVGElements.include(ele) },
+    tertiaryBond.drag(this.#dragVector.x, this.#dragVector.y, {
+      dragGroup: { has: ele => selectedSVGElements.has(ele) },
 
       // ensure that the desired defining point is dragged
-      dragPoint: draggedTertiaryBond.definingPoints.toArray()[this.#tertiaryBondsDragIndex],
+      dragPoint: tertiaryBond.definingPoints.toArray()[this.#tertiaryBondsDragIndex],
     });
   }
 
-  #dragStrungElement(mouseMove: MouseEvent) {
-    let selectedStrungElements = (
-      this.#targetApp.drawing.strungElements.toArray().filter(ele => this.#targetApp.selectedSVGElements.include(ele.domNode))
-    );
+  #handleStrungElementDirect(domNode: SVGGraphicsElement) {
+    let strungElement = this.#selectedStrungElements?.get(domNode);
 
-    let draggedStrungElement = selectedStrungElements.find(ele => ele.domNode === this.lastMouseDown?.target);
-
-    if (!draggedStrungElement) {
+    if (!strungElement) {
+      console.error(`Unable to find the strung element corresponding to DOM node ${domNode}.`);
       return;
     }
 
-    let dragX = mouseMove.movementX / this.#targetApp.drawing.horizontalClientScaling;
-    let dragY = mouseMove.movementY / this.#targetApp.drawing.verticalClientScaling;
-
-    if (this.#targetApp.selectedSVGElements.include(draggedStrungElement.owner.base1.domNode)) {
-      // don't drag
-    } else if (this.#targetApp.selectedSVGElements.include(draggedStrungElement.owner.base2.domNode)) {
-      // don't drag
-    } else {
-      draggedStrungElement.drag(dragX, dragY);
-    }
+    strungElement.drag(this.#dragVector.x, this.#dragVector.y);
   }
 
-  private handleMouseUp(event: MouseEvent): void {
-    this.mouseIsDown = false;
+  #handleFloating(domNode: SVGGraphicsElement) {
+    shift(domNode, this.#dragVector);
+  }
 
-    this.dragged ? this.#targetApp.afterDragging() : {};
+  #handleMouseUp(event: MouseEvent): void {
+    this.#mouseIsDown = false;
 
-    this.dragged = false;
+    this.#dragged ? this.#targetApp.afterDragging() : {};
+
+    this.#dragged = false;
+
+    this.#selectedBases = undefined;
+    this.#selectedOutlines = undefined;
+    this.#selectedNumberings = undefined;
+    this.#selectedNumberingLines = undefined;
+    this.#selectedPrimaryBonds = undefined;
+    this.#selectedSecondaryBonds = undefined;
+    this.#selectedTertiaryBonds = undefined;
+    this.#selectedStrungElements = undefined;
   }
 }
 
@@ -203,16 +327,56 @@ interface App {
   readonly selectedSVGElements: {
     [Symbol.iterator](): Iterator<SVGGraphicsElement>;
 
-    include(ele: SVGGraphicsElement): boolean;
+    has(ele: SVGGraphicsElement): boolean;
   };
 
-  readonly selectedBases: Iterable<Nucleobase>;
+  readonly selectedBases: {
+    [Symbol.iterator](): Iterator<Nucleobase>;
 
-  readonly selectedOutlines: Iterable<Outline>;
+    toArray(): Nucleobase[];
+  };
 
-  readonly selectedNumberings: Iterable<Numbering>;
+  readonly selectedOutlines: {
+    [Symbol.iterator](): Iterator<Outline>;
 
-  selectedTertiaryBonds: Iterable<TertiaryBond>;
+    toArray(): Outline[];
+  };
+
+  readonly selectedNumberings: {
+    [Symbol.iterator](): Iterator<Numbering>;
+
+    toArray(): Numbering[];
+  };
+
+  readonly selectedNumberingLines: {
+    [Symbol.iterator](): Iterator<NumberingLine>;
+
+    toArray(): NumberingLine[];
+  };
+
+  readonly selectedPrimaryBonds: {
+    [Symbol.iterator](): Iterator<StraightBond>;
+
+    toArray(): StraightBond[];
+  };
+
+  readonly selectedSecondaryBonds: {
+    [Symbol.iterator](): Iterator<StraightBond>;
+
+    toArray(): StraightBond[];
+  };
+
+  selectedTertiaryBonds: {
+    [Symbol.iterator](): Iterator<TertiaryBond>;
+
+    toArray(): TertiaryBond[];
+  };
+
+  readonly selectedStrungElements: {
+    [Symbol.iterator](): Iterator<StrungElement>;
+
+    toArray(): StrungElement[];
+  };
 
   readonly selectedElementHighlightings: {
     /**
@@ -263,10 +427,14 @@ interface Nucleobase extends Nucleobase_ {
 }
 
 interface Outline {
+  readonly domNode: SVGCircleElement;
+
   readonly owner: Nucleobase;
 }
 
 interface Numbering {
+  readonly domNode: SVGTextElement;
+
   readonly owner: Nucleobase;
 
   displacement: {
@@ -282,6 +450,19 @@ interface Numbering {
   }
 }
 
+interface NumberingLine {
+  readonly domNode: SVGLineElement;
+
+  readonly owner: Numbering;
+}
+
+interface StraightBond {
+  readonly domNode: SVGLineElement;
+
+  readonly base1: Nucleobase;
+  readonly base2: Nucleobase;
+}
+
 interface TertiaryBond {
   readonly domNode: SVGGraphicsElement;
 
@@ -292,8 +473,6 @@ interface TertiaryBond {
 
   /**
    * Returns the closest point on a tertiary bond to a given point.
-   *
-   * The `precision` option corresponds to the margin for error in the calculation.
    */
   closestPoint(p: Point): {
     x: number;
