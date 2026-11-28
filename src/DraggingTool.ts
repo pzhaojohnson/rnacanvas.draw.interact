@@ -127,11 +127,9 @@ export class DraggingTool {
 
     !this.#dragged ? this.#targetApp.beforeDragging() : {};
 
-    // direct dragging of tertiary bonds and strung elements take precedence
+    // dragging of tertiary bonds takes precedence (when directly clicked on)
     if (this.#selectedTertiaryBonds?.has(this.#mouseDown.target)) {
       this.#handleTertiaryBondDirect(this.#mouseDown.target);
-    } else if (this.#selectedStrungElements?.has(this.#mouseDown.target)) {
-      this.#handleStrungElementDirect(this.#mouseDown.target);
     } else {
       [...this.#targetApp.selectedSVGElements].forEach(ele => {
         if (this.#selectedBases?.has(ele)) {
@@ -149,7 +147,7 @@ export class DraggingTool {
         } else if (this.#selectedTertiaryBonds?.has(ele)) {
           this.#handleBond(ele, 'tertiary');
         } else if (this.#selectedStrungElements?.has(ele)) {
-          // don't drag strung elements unless directly clicked on
+          this.#handleStrungElement(ele);
         } else {
           this.#handleFloating(ele);
         }
@@ -284,11 +282,22 @@ export class DraggingTool {
     });
   }
 
-  #handleStrungElementDirect(domNode: SVGGraphicsElement) {
+  #handleStrungElement(domNode: SVGGraphicsElement) {
     let strungElement = this.#selectedStrungElements?.get(domNode);
 
     if (!strungElement) {
       console.error(`Unable to find the strung element corresponding to DOM node ${domNode}.`);
+      return;
+    }
+
+    // don't drag (if its owner bond or either connected base are already being dragged)
+    if (
+      this.#selectedPrimaryBonds?.has(strungElement.owner.domNode)
+      || this.#selectedSecondaryBonds?.has(strungElement.owner.domNode)
+      || this.#selectedTertiaryBonds?.has(strungElement.owner.domNode)
+      || this.#selectedBases?.has(strungElement.owner.base1.domNode)
+      || this.#selectedBases?.has(strungElement.owner.base2.domNode)
+    ) {
       return;
     }
 
