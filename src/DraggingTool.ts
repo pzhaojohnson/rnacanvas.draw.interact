@@ -261,8 +261,6 @@ export class DraggingTool {
       y: coordinateSystem.fromClientY(this.#mouseMove.clientY),
     };
 
-    let selectedSVGElements = this.#targetApp.selectedSVGElements;
-
     // don't change which defining point is being dragged mid-dragging
     if (!this.#dragged) {
       let length = tertiaryBond.closestPoint(dragPoint).length;
@@ -281,8 +279,6 @@ export class DraggingTool {
     }
 
     tertiaryBond.drag(this.#dragVector.x, this.#dragVector.y, {
-      dragGroup: { has: ele => selectedSVGElements.has(ele) },
-
       // ensure that the desired defining point is dragged
       dragPoint: tertiaryBond.definingPoints.toArray()[this.#tertiaryBondsDragIndex],
     });
